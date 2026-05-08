@@ -1,0 +1,306 @@
+<!DOCTYPE html>
+<html lang="zh-TW">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <title>句構樹拆解與除錯系統 | Syntax Debugger</title>
+    <!-- 引入 Tailwind CSS 進行快速 RWD 排版 -->
+    <script src="https://cdn.tailwindcss.com"></script>
+    <!-- 引入 Google Fonts -->
+    <link href="https://fonts.googleapis.com/css2?family=Noto+Sans+TC:wght@300;400;500;700&family=Orbitron:wght@400;700&display=swap" rel="stylesheet">
+    <style>
+        body {
+            margin: 0;
+            overflow: hidden; /* 防止整個網頁出現滾動條，確保遊戲儀表板全螢幕 */
+            font-family: 'Noto Sans TC', sans-serif;
+            background: linear-gradient(135deg, #e0f2fe 0%, #bae6fd 50%, #7dd3fc 100%); /* 明亮淡藍色背景 */
+            color: #0f172a;
+        }
+
+        /* 科技透明感 (Glassmorphism) 面板 */
+        .glass-panel {
+            background: rgba(255, 255, 255, 0.45);
+            backdrop-filter: blur(12px);
+            -webkit-backdrop-filter: blur(12px);
+            border: 1px solid rgba(255, 255, 255, 0.6);
+            box-shadow: 0 8px 32px 0 rgba(14, 165, 233, 0.15);
+        }
+
+        /* 遊戲儀表板邊框發光特效 */
+        .cyber-border {
+            position: relative;
+        }
+        .cyber-border::before {
+            content: '';
+            position: absolute;
+            top: -2px; left: -2px; right: -2px; bottom: -2px;
+            background: linear-gradient(45deg, #38bdf8, #818cf8, #38bdf8);
+            z-index: -1;
+            border-radius: inherit;
+            opacity: 0.3;
+            animation: pulse-glow 3s linear infinite alternate;
+        }
+
+        @keyframes pulse-glow {
+            0% { opacity: 0.2; filter: blur(4px); }
+            100% { opacity: 0.6; filter: blur(8px); }
+        }
+
+        .tech-font {
+            font-family: 'Orbitron', sans-serif;
+        }
+
+        /* 隱藏預設滾動條，自訂內部容器滾動條 */
+        ::-webkit-scrollbar {
+            width: 8px;
+        }
+        ::-webkit-scrollbar-track {
+            background: rgba(255,255,255,0.2); 
+            border-radius: 4px;
+        }
+        ::-webkit-scrollbar-thumb {
+            background: rgba(14, 165, 233, 0.5); 
+            border-radius: 4px;
+        }
+        ::-webkit-scrollbar-thumb:hover {
+            background: rgba(14, 165, 233, 0.8); 
+        }
+
+        /* 確保 Iframe 響應式完美填滿容器 */
+        .iframe-wrapper {
+            position: relative;
+            width: 100%;
+            height: 100%;
+            border-radius: 0.5rem;
+            overflow: hidden;
+            background-color: rgba(255,255,255,0.8); /* 給表單一個微透的底色以融入環境 */
+        }
+        iframe {
+            position: absolute;
+            top: 0;
+            left: 0;
+            width: 100%;
+            height: 100%;
+            border: none;
+        }
+        
+        /* 動畫背景 Canvas */
+        #syntax-canvas {
+            position: absolute;
+            top: 0;
+            left: 0;
+            width: 100vw;
+            height: 100vh;
+            z-index: -2;
+        }
+    </style>
+</head>
+<body class="flex items-center justify-center h-dvh w-screen p-2 sm:p-4 md:p-6 lg:p-8">
+
+    <!-- 動態句構樹背景 -->
+    <canvas id="syntax-canvas"></canvas>
+
+    <!-- 主遊戲儀表板 -->
+    <main class="glass-panel cyber-border w-full max-w-6xl h-full flex flex-col rounded-2xl overflow-hidden transition-all duration-300">
+        
+        <!-- 頂部遊戲狀態列 -->
+        <header class="flex-none px-4 py-3 md:px-6 md:py-4 border-b border-white/50 flex flex-wrap items-center justify-between gap-2 bg-white/20">
+            <div class="flex items-center gap-3">
+                <!-- 動態運轉圖示 -->
+                <div class="relative w-8 h-8 flex items-center justify-center">
+                    <div class="absolute inset-0 border-2 border-sky-400 border-t-transparent rounded-full animate-spin"></div>
+                    <div class="absolute inset-1 border-2 border-indigo-400 border-b-transparent rounded-full animate-[spin_2s_linear_infinite_reverse]"></div>
+                    <span class="text-xs text-sky-600 tech-font font-bold">SYS</span>
+                </div>
+                <div>
+                    <h1 class="text-lg md:text-xl font-bold text-blue-900 tracking-wide">句構樹拆解與除錯</h1>
+                    <p class="text-xs text-sky-600 font-medium tech-font tracking-widest">SYNTAX DEBUGGER v2.0 // MODULE: FOREIGN LANG</p>
+                </div>
+            </div>
+
+            <!-- 系統數據 (裝飾用，提升遊戲感) -->
+            <div class="hidden sm:flex items-center gap-6 text-sm">
+                <div class="flex flex-col items-end">
+                    <span class="text-xs text-slate-500 font-bold uppercase">Network Node</span>
+                    <span class="text-sky-600 tech-font font-bold" id="node-count">00</span>
+                </div>
+                <div class="flex flex-col items-end">
+                    <span class="text-xs text-slate-500 font-bold uppercase">System Status</span>
+                    <span class="text-emerald-500 tech-font font-bold animate-pulse">ONLINE</span>
+                </div>
+            </div>
+        </header>
+
+        <!-- 內部內容區 (Google 表單容器) -->
+        <section class="flex-1 p-2 md:p-4 lg:p-6 overflow-hidden relative">
+            
+            <!-- Google 表單的 Iframe -->
+            <!-- 使用您提供的網址，並加上 embedded=true 參數以隱藏表單預設外框 -->
+            <div class="iframe-wrapper shadow-inner">
+                <iframe 
+                    src="https://docs.google.com/forms/d/e/1FAIpQLSe0PPSxDpmQAWxD7tZNSjdGaBi9dACTqU5pP8t7MiTboYQF0A/viewform?embedded=true" 
+                    title="外語句構樹拆解表單"
+                    onload="hideLoading()"
+                >
+                    載入中... 若無法顯示，請確認您的瀏覽器支援 Iframe。
+                </iframe>
+                
+                <!-- 載入中遮罩 -->
+                <div id="loading-overlay" class="absolute inset-0 bg-white/80 backdrop-blur-sm flex flex-col items-center justify-center z-10 transition-opacity duration-500">
+                    <div class="w-12 h-12 border-4 border-sky-200 border-t-sky-500 rounded-full animate-spin mb-4"></div>
+                    <p class="text-sky-700 font-bold tracking-widest animate-pulse tech-font">INITIALIZING FORM...</p>
+                </div>
+            </div>
+            
+        </section>
+
+        <!-- 底部狀態列 -->
+        <footer class="flex-none px-4 py-2 bg-white/30 border-t border-white/50 text-xs flex justify-between items-center text-slate-500 tech-font">
+            <div>SECURE CONNECTION ESTABLISHED</div>
+            <div id="clock">00:00:00</div>
+        </footer>
+    </main>
+
+    <script>
+        // --- 表單載入控制 ---
+        function hideLoading() {
+            const overlay = document.getElementById('loading-overlay');
+            if (overlay) {
+                overlay.style.opacity = '0';
+                setTimeout(() => overlay.remove(), 500);
+            }
+        }
+
+        // --- 底部時間更新 ---
+        function updateClock() {
+            const now = new Date();
+            document.getElementById('clock').innerText = now.toLocaleTimeString('en-US', { hour12: false });
+        }
+        setInterval(updateClock, 1000);
+        updateClock();
+
+        // --- 動態句構樹 (Syntax Tree) 背景動畫 ---
+        const canvas = document.getElementById('syntax-canvas');
+        const ctx = canvas.getContext('2d');
+
+        let width, height;
+        let nodes = [];
+        
+        // 語言學/句法學常見的縮寫，用來當作漂浮節點的標籤
+        const syntaxLabels = ['S', 'NP', 'VP', 'N', 'V', 'Adj', 'Adv', 'Det', 'Prep', 'PP', 'CP', 'C', 'T', 'TP'];
+
+        function resize() {
+            width = canvas.width = window.innerWidth;
+            height = canvas.height = window.innerHeight;
+            initNodes();
+        }
+
+        class SyntaxNode {
+            constructor() {
+                this.x = Math.random() * width;
+                this.y = Math.random() * height;
+                this.vx = (Math.random() - 0.5) * 0.8; // 移動速度
+                this.vy = (Math.random() - 0.5) * 0.8;
+                this.radius = Math.random() * 15 + 15; // 節點大小
+                this.label = syntaxLabels[Math.floor(Math.random() * syntaxLabels.length)];
+                this.color = `rgba(14, 165, 233, ${Math.random() * 0.4 + 0.2})`; // 淡藍色系
+                this.textColor = `rgba(3, 105, 161, ${Math.random() * 0.5 + 0.5})`;
+            }
+
+            update() {
+                this.x += this.vx;
+                this.y += this.vy;
+
+                // 邊界反彈
+                if (this.x < -50) this.x = width + 50;
+                if (this.x > width + 50) this.x = -50;
+                if (this.y < -50) this.y = height + 50;
+                if (this.y > height + 50) this.y = -50;
+            }
+
+            draw() {
+                // 畫外圈
+                ctx.beginPath();
+                ctx.arc(this.x, this.y, this.radius, 0, Math.PI * 2);
+                ctx.fillStyle = this.color;
+                ctx.fill();
+                
+                // 畫邊框
+                ctx.lineWidth = 1;
+                ctx.strokeStyle = 'rgba(255, 255, 255, 0.4)';
+                ctx.stroke();
+
+                // 畫文字 (句構標籤)
+                ctx.fillStyle = this.textColor;
+                ctx.font = 'bold 12px "Orbitron", sans-serif';
+                ctx.textAlign = 'center';
+                ctx.textBaseline = 'middle';
+                ctx.fillText(this.label, this.x, this.y);
+            }
+        }
+
+        function initNodes() {
+            nodes = [];
+            // 根據螢幕寬度決定節點數量，保持畫面不過於雜亂
+            const numNodes = Math.floor(width / 60); 
+            for (let i = 0; i < numNodes; i++) {
+                nodes.push(new SyntaxNode());
+            }
+            document.getElementById('node-count').innerText = numNodes.toString().padStart(2, '0');
+        }
+
+        function drawConnections() {
+            for (let i = 0; i < nodes.length; i++) {
+                for (let j = i + 1; j < nodes.length; j++) {
+                    const dx = nodes[i].x - nodes[j].x;
+                    const dy = nodes[i].y - nodes[j].y;
+                    const distance = Math.sqrt(dx * dx + dy * dy);
+
+                    // 如果節點靠近，畫出模擬語法樹連結的線條
+                    if (distance < 150) {
+                        ctx.beginPath();
+                        ctx.moveTo(nodes[i].x, nodes[i].y);
+                        ctx.lineTo(nodes[j].x, nodes[j].y);
+                        
+                        // 距離越近，線條越粗、越不透明
+                        const opacity = 1 - (distance / 150);
+                        ctx.strokeStyle = `rgba(56, 189, 248, ${opacity * 0.5})`;
+                        ctx.lineWidth = opacity * 2;
+                        ctx.stroke();
+                        
+                        // 偶爾在線條上畫個小亮點，模擬資料傳輸
+                        if (Math.random() > 0.98) {
+                            const midX = (nodes[i].x + nodes[j].x) / 2;
+                            const midY = (nodes[i].y + nodes[j].y) / 2;
+                            ctx.beginPath();
+                            ctx.arc(midX, midY, 2, 0, Math.PI * 2);
+                            ctx.fillStyle = 'rgba(255, 255, 255, 0.8)';
+                            ctx.fill();
+                        }
+                    }
+                }
+            }
+        }
+
+        function animate() {
+            // 清除畫布，帶有一點透明度來產生微弱的殘影效果
+            ctx.clearRect(0, 0, width, height);
+
+            drawConnections();
+
+            nodes.forEach(node => {
+                node.update();
+                node.draw();
+            });
+
+            requestAnimationFrame(animate);
+        }
+
+        // 初始化
+        window.addEventListener('resize', resize);
+        resize();
+        animate();
+
+    </script>
+</body>
+</html>
